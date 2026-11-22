@@ -565,6 +565,29 @@ check("two titles with one card: held", c3["state"], "needs_input")
 contains("naming the repeat", db.episode_plan(c3)["warnings"][0],
          "both show the title card of S01E02")
 
+# A two-episode-long title whose card is the first episode's: the disc's first two
+# episodes again, back to back, not a double-length episode at the end of the disc.
+fresh_share()
+db.conn().execute("DELETE FROM jobs WHERE title='Card Show'")
+db.conn().execute("DELETE FROM discs")
+db.conn().commit()
+_cards_said["names"] = ["Card Episode %d" % n for n in (1, 2, 3, 4, 5)] + ["Card Episode 1"]
+j5 = new_job("CARD_SHOW_S01_D01")
+s5 = rip._settings()
+j5 = rip._identify(j5, s5)
+rip._rip_season(j5, s5, threading.Event())
+last = j5["_plan"]["episodes"][-1]
+last["span"], last["episode_last"] = 2, last["episode"] + 1
+rip._read_title_cards(j5, s5, threading.Event())
+p5 = j5["_plan"]
+check("a back-to-back copy of two episodes is unticked",
+      [e.get("include", True) for e in p5["episodes"]], [True] * 5 + [False])
+check("and the rest are named from their cards",
+      [e["episode"] for e in p5["episodes"] if e.get("include", True)], [1, 2, 3, 4, 5])
+check("so nothing is left to ask", p5.get("hold"), None)
+contains("the warning says which title it was", p5["warnings"][1],
+         "it's that episode and the next one again, back to back")
+
 rip.CARDS.available = lambda: False
 c4 = card_disc("CARD_SHOW_S01_D01", every)
 p4 = db.episode_plan(c4)

@@ -3896,6 +3896,30 @@ def _read_title_cards(job, s, cancel_ev):
     for ti, n in pins.items():
         by_pin.setdefault(n, []).append(ti)
     repeats = {n: tis for n, tis in by_pin.items() if len(tis) > 1}
+    # A two-episode-long title showing the same card as a one-episode title is those
+    # two episodes again, back to back: the disc's own little "play all". Its card is
+    # its first episode's, so it isn't the double-length episode its runtime made it
+    # look like. It is unticked, and the one-episode title keeps the card.
+    span_of = {int(r["title_index"]): int(r.get("span") or 1) for r in rows}
+    dropped = []
+    for n, tis in list(repeats.items()):
+        singles = [ti for ti in tis if span_of.get(ti, 1) == 1]
+        doubles = [ti for ti in tis if span_of.get(ti, 1) > 1]
+        if len(singles) != 1 or not doubles:
+            continue
+        del repeats[n]
+        for ti in doubles:
+            pins.pop(ti, None)
+            dropped.append(ti)
+            plan.setdefault("warnings", []).insert(0, (
+                "Title %d shows the title card of S%02dE%02d and runs two episodes "
+                "long: it's that episode and the next one again, back to back, so it's "
+                "left out. Title %d is S%02dE%02d." % (ti, n[0], n[1], singles[0],
+                                                     n[0], n[1])))
+    if dropped:
+        plan["warnings"] = [w for w in plan.get("warnings") or []
+                            if not any(w.startswith("Title %d runs " % ti)
+                                       for ti in dropped)]
     for n, tis in repeats.items():
         for ti in tis:
             pins.pop(ti, None)
@@ -3916,7 +3940,12 @@ def _read_title_cards(job, s, cancel_ev):
     for ti, n in pins.items():
         names[str(ti)] = next((e["name"] for e in episode_list
                                if (e["season"], e["number"]) == n), "")
-    plan, error = _apply_season_answer(job, plan, season, None, None, None, names, None)
+    include = None
+    if dropped:
+        include = [int(r["title_index"]) for r in plan.get("episodes") or []
+                   if r.get("include", True) and int(r["title_index"]) not in dropped]
+    plan, error = _apply_season_answer(job, plan, season, None, None, include, names,
+                                       None)
     job["_plan"] = plan
     if error:
         log.warning("Job %d: couldn't apply the title cards: %s", job["id"], error)
