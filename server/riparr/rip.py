@@ -573,12 +573,24 @@ def _apply_season_answer(job, plan, season, first_episode, series_id, include,
             if row is not None and (v or "").strip() != (row.get("episode_title") or ""):
                 row["episode_title"] = (v or "").strip()
                 typed.add(int(k))
+    # A name read from the title card is as good as a typed one: the page sends only
+    # the names somebody edited, so without this an answer would renumber a carded row
+    # by counting from the start box, undoing what its card said.
+    carded = set()
+    for r in rows:
+        card = (r.get("card") or {}).get("name")
+        ti = int(r["title_index"])
+        if (card and ti not in typed and str(ti) not in (episode_titles or {})
+                and r.get("episode_title") == card):
+            carded.add(ti)
+    typed |= carded
 
     # Set to a real season, a "bonus disc" was a misreading: its rows are episodes now.
     if season is not None and int(season) != 0:
         plan["bonus"] = False
 
     if series_id is not None and int(series_id) != (plan.get("series_id") or -1):
+        typed -= carded                 # those cards named the other show's episodes
         # A different series means different episode names. Re-fetch rather than keeping
         # the old ones, which would be the previous show's titles on this show's files.
         chosen = next((c for c in plan.get("series_options") or []
@@ -3944,7 +3956,29 @@ def _read_title_cards(job, s, cancel_ev):
     if dropped:
         include = [int(r["title_index"]) for r in plan.get("episodes") or []
                    if r.get("include", True) and int(r["title_index"]) not in dropped]
-    plan, error = _apply_season_answer(job, plan, season, None, None, include, names,
+    # Where the cards say this disc starts. Each card read is an episode number at a
+    # place on the disc, so it says what the first title must be; when most of them
+    # agree, that is the start. Counting on from the disc before can be one out -- a
+    # title there that wasn't the episode it was counted as -- and the start is what
+    # the unread titles are numbered from, and what the hold page's "first episode"
+    # shows. Left as it was when the disc is numbered by a DVD map.
+    first = None
+    if not plan.get("dvd_map"):
+        target = season if season is not None else plan.get("season")
+        votes, k = {}, 0
+        for r in plan.get("episodes") or []:
+            ti = int(r["title_index"])
+            if not r.get("include", True) or ti in dropped:
+                continue
+            if ti in pins and pins[ti][0] == target:
+                votes[pins[ti][1] - k] = votes.get(pins[ti][1] - k, 0) + 1
+            k += int(r.get("span") or 1)
+        if votes:
+            best = max(votes, key=votes.get)
+            if best >= 1 and votes[best] >= min(2, len(pins)) \
+                    and votes[best] * 2 > sum(votes.values()):
+                first = best
+    plan, error = _apply_season_answer(job, plan, season, first, None, include, names,
                                        None)
     job["_plan"] = plan
     if error:

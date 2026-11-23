@@ -565,6 +565,24 @@ check("two titles with one card: held", c3["state"], "needs_input")
 contains("naming the repeat", db.episode_plan(c3)["warnings"][0],
          "both show the title card of S01E02")
 
+# The cards put the disc one later than counting did, and one title has no card. The
+# unread title is numbered from where the cards say the disc starts -- and answering
+# the hold page as it stands (its start box, no names edited) keeps the cards' numbers.
+shifted = ["Card Episode %d" % n for n in (2, 3)] + [None] + \
+          ["Card Episode %d" % n for n in (5, 6, 7)]
+c6 = card_disc("CARD_SHOW_S01_D01", shifted)
+p6 = db.episode_plan(c6)
+check("cards one later than the count: held", c6["state"], "needs_input")
+check("the unread title is numbered from where the cards start",
+      [e["episode"] for e in p6["episodes"]], [2, 3, 4, 5, 6, 7])
+check("and the page's first episode starts there too", p6["episodes"][0]["position"], 2)
+ok, _msg = rip.answer(c6["id"], season=1, first_episode=p6["episodes"][0]["position"],
+                      include=[e["title_index"] for e in p6["episodes"]],
+                      episode_titles={})
+p6 = db.episode_plan(db.get_job(c6["id"]))
+check("answering without edits keeps the cards' numbers",
+      [e["episode"] for e in p6["episodes"]], [2, 3, 4, 5, 6, 7])
+
 # A two-episode-long title whose card is the first episode's: the disc's first two
 # episodes again, back to back, not a double-length episode at the end of the disc.
 fresh_share()
