@@ -3952,7 +3952,9 @@ def _read_title_cards(job, s, cancel_ev):
         if ti in pins or ti in dropped or int(r.get("span") or 1) != 1:
             continue
         secs = float(r.get("seconds") or 0)
-        for o in rows:
+        # Nearest length first: a copy is the episode less its opening, so the
+        # episode it copies is usually the one just longer than it.
+        for o in sorted(rows, key=lambda o: abs(float(o.get("seconds") or 0) - secs)):
             oi = int(o["title_index"])
             if (oi not in pins or oi in dropped or int(o.get("span") or 1) != 1
                     or not secs < float(o.get("seconds") or 0)

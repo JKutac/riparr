@@ -230,9 +230,11 @@ COPY_FRAME = (32, 24)
 # second unshifted; neighbouring seconds of one shot measured 5-6.
 COPY_DIFF = 8
 # Where in the shorter title to look, as fractions of its length, and how many must
-# match. Away from the ends, where a copy is cut.
-COPY_AT = (0.3, 0.5, 0.7)
-COPY_AGREE = 2
+# match. Away from the ends, where a copy is cut. Five, three to agree: a point in fast
+# movement can miss by a fraction of a second, and of one real copy's three points
+# only one matched.
+COPY_AT = (0.2, 0.35, 0.5, 0.65, 0.8)
+COPY_AGREE = 3
 
 
 def _tiny(ff, path, at):
@@ -266,7 +268,7 @@ def copy_of(short_path, short_secs, long_path, long_secs):
     if not ff or not short_secs or long_secs <= short_secs:
         return False
     cut = long_secs - short_secs
-    shifts = (cut, cut - 1, cut + 1, 0)
+    shifts = (cut, cut - 0.5, cut + 0.5, cut - 1, cut + 1, cut - 1.5, cut + 1.5, 0)
     agree = 0
     for k, frac in enumerate(COPY_AT):
         if agree + len(COPY_AT) - k < COPY_AGREE:
