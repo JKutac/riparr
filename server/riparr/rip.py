@@ -3876,7 +3876,7 @@ def _read_title_cards(job, s, cancel_ev):
     if not found:
         return
     episode_list, _numbering = _guide(plan["series_id"], key)
-    pins = {}
+    pins, weak = {}, set()
     for r in rows:
         res = found.get(int(r["title_index"]))
         if not res:
@@ -3888,6 +3888,23 @@ def _read_title_cards(job, s, cancel_ev):
             n = tv._guide_number_for(res["name"], plan.get("season"), episode_list)
             if n is not None:
                 pins[int(r["title_index"])] = n
+                if res.get("how") == "date~":
+                    weak.add(int(r["title_index"]))
+    # A reading only of the month and day (the year misread) can land on another
+    # season's episode when the day was misread too: Jan 16, 1956 read as Jan 18 found
+    # an episode from Jan 18, 1954. Such a reading counts only in this disc's season.
+    sure = [n[0] for ti, n in pins.items() if ti not in weak]
+    expect = plan.get("season")
+    if expect is None and sure:
+        expect = max(set(sure), key=sure.count)
+    for ti in list(weak):
+        if expect is not None and pins[ti][0] != expect:
+            log.info("Job %d title %d: a misread-year card reading points at S%02dE%02d, "
+                     "outside season %d; not used.", job["id"], ti, pins[ti][0],
+                     pins[ti][1], expect)
+            pins.pop(ti)
+            rows_by_ti = {int(x["title_index"]): x for x in rows}
+            rows_by_ti[ti]["card"]["name"] = None
 
     def finish(question=None):
         if question:

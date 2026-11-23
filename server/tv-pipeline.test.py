@@ -503,12 +503,13 @@ _cards_said = {}
 
 def fake_read_disc(job_id, rows, guide, series_id=None, cancel=None, budget=0):
     """What the reader would have found: one name (or None) per row, in disc order."""
-    names = _cards_said["names"]
-    return {int(r["title_index"]): {"name": n, "how": "date" if n else None,
+    names = [n if isinstance(n, tuple) else (n, "date" if n else None)
+             for n in _cards_said["names"]]
+    return {int(r["title_index"]): {"name": n, "how": how,
                                     "evidence": "1954-01-01" if n else "", "at": 7,
                                     "text_at": 7, "seen": [], "thumb": True,
                                     "thumb_at": 7}
-            for r, n in zip(rows, names)}
+            for r, (n, how) in zip(rows, names)}
 
 
 rip.CARDS.read_disc = fake_read_disc
@@ -567,6 +568,20 @@ c3 = card_disc("CARD_SHOW_S01_D01", repeat)
 check("two titles with one card: held", c3["state"], "needs_input")
 contains("naming the repeat", db.episode_plan(c3)["warnings"][0],
          "both show the title card of S01E02")
+
+# A misread-year reading that lands in another season is not used: the day was
+# misread too. The title is left as the disc order had it, with its frame.
+_eps_before = rip.tv.episodes
+rip.tv.episodes = lambda sid, include_specials=True: _eps_before(sid) + [
+    {"season": 3, "number": 4, "name": "Old Episode", "runtime": 26, "special": False,
+     "airdate": "1956-06-01"}]
+c8 = card_disc("CARD_SHOW_S01_D01", ["Card Episode %d" % n for n in (1, 2, 3, 4, 5)]
+               + [("Old Episode", "date~")])
+rip.tv.episodes = _eps_before
+p8 = db.episode_plan(c8)
+check("a misread-year card from another season is not used",
+      ([(e["season"], e["episode"]) for e in p8["episodes"]], p8["episodes"][-1]["card"]["name"]),
+      ([(1, n) for n in range(1, 7)], None))
 
 # The cards put the disc one later than counting did, and one title has no card. The
 # unread title is numbered from where the cards say the disc starts -- and answering
