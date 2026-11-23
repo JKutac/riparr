@@ -220,6 +220,71 @@ def thumbnail(ff, path, at, out):
     return os.path.exists(out)
 
 
+# ── copies ───────────────────────────────────────────────────────────────────
+
+# A frame shrunk to this many grey pixels: enough to tell two scenes apart, small
+# enough that compression differences between two encodes of one scene wash out.
+COPY_FRAME = (32, 24)
+# Mean difference, out of 255, under which two shrunk frames are one picture. One
+# episode and its cut-down copy measured 1.9 at the matching second and 41 at the same
+# second unshifted; neighbouring seconds of one shot measured 5-6.
+COPY_DIFF = 8
+# Where in the shorter title to look, as fractions of its length, and how many must
+# match. Away from the ends, where a copy is cut.
+COPY_AT = (0.3, 0.5, 0.7)
+COPY_AGREE = 2
+
+
+def _tiny(ff, path, at):
+    """The frame at `at` seconds as COPY_FRAME grey bytes, or None."""
+    w, h = COPY_FRAME
+    cmd = [ff, "-nostdin", "-loglevel", "error", "-ss", "%.2f" % max(0, at), "-i", path,
+           "-frames:v", "1", "-vf", "scale=%d:%d,format=gray" % (w, h),
+           "-f", "rawvideo", "-"]
+    try:
+        out = subprocess.run(cmd, capture_output=True, timeout=TOOL_TIMEOUT).stdout
+    except Exception as e:
+        log.info("Couldn't read a frame of %s: %s", path, e)
+        return None
+    return out if len(out) == w * h else None
+
+
+def _differ(a, b):
+    return sum(abs(x - y) for x, y in zip(a, b)) / float(len(a))
+
+
+def copy_of(short_path, short_secs, long_path, long_secs):
+    """True when the shorter title is the longer one again with a stretch cut out.
+
+    A season disc can carry an episode a second time, cut down -- usually without its
+    opening, so without its title card -- in a title set of its own, where no cell is
+    shared to say so. The pictures say so: a frame of the copy is a frame of the
+    episode, shifted by what was cut. Tried with nothing cut and with the difference
+    cut from the front, a second either way.
+    """
+    ff, _tess = tools()
+    if not ff or not short_secs or long_secs <= short_secs:
+        return False
+    cut = long_secs - short_secs
+    shifts = (cut, cut - 1, cut + 1, 0)
+    agree = 0
+    for k, frac in enumerate(COPY_AT):
+        if agree + len(COPY_AT) - k < COPY_AGREE:
+            return False                # too few points left to agree
+        at = short_secs * frac
+        a = _tiny(ff, short_path, at)
+        if a is None:
+            return False
+        for shift in shifts:
+            b = _tiny(ff, long_path, at + shift)
+            if b is not None and _differ(a, b) < COPY_DIFF:
+                agree += 1
+                break
+        if agree >= COPY_AGREE:
+            return True
+    return False
+
+
 # ── matching ─────────────────────────────────────────────────────────────────
 
 def dates_in(text):

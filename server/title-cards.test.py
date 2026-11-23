@@ -151,6 +151,24 @@ else:
     check("and remembers the show has none", db.get(cards.offset_key(6)),
           cards.NO_CARDS)
 
+print("a cut-down copy is known by its pictures")
+if not ff:
+    print("  skip ffmpeg is missing")
+else:
+    def clip(path, src, start=0):
+        subprocess.run([ff, "-loglevel", "error", "-y", "-ss", str(start), "-f", "lavfi",
+                        "-i", src, "-t", str(40 - start), "-c:v", "libx264", "-preset",
+                        "ultrafast", path], check=True)
+    whole = os.path.join(_tmp, "whole.mkv")
+    cut = os.path.join(_tmp, "cut.mkv")
+    other = os.path.join(_tmp, "other.mkv")
+    clip(whole, "testsrc2=s=320x240:r=10:d=40")
+    clip(cut, "testsrc2=s=320x240:r=10:d=40", start=6)
+    clip(other, "mandelbrot=s=320x240:r=10")
+    check("the episode with its first seconds cut", cards.copy_of(cut, 34, whole, 40), True)
+    check("but not another title of about that length",
+          cards.copy_of(cut, 34, other, 40), False)
+
 print("")
 shutil.rmtree(_tmp, ignore_errors=True)
 if failures:

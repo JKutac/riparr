@@ -512,6 +512,9 @@ def fake_read_disc(job_id, rows, guide, series_id=None, cancel=None, budget=0):
 
 
 rip.CARDS.read_disc = fake_read_disc
+_copies = {}        # {short title: long title} the picture check should find
+_cards_real += (rip.CARDS.copy_of,)
+rip.CARDS.copy_of = lambda a, asecs, b, bsecs: _copies.get(a) == b
 db.set("tv_metadata", True)
 db.set("read_title_cards", True)
 db.set("on_season_disc", "unsure")
@@ -583,6 +586,32 @@ p6 = db.episode_plan(db.get_job(c6["id"]))
 check("answering without edits keeps the cards' numbers",
       [e["episode"] for e in p6["episodes"]], [2, 3, 4, 5, 6, 7])
 
+# The last title has no card and is the fourth episode again, cut at the front: the
+# pictures say so, and it is left out rather than numbered as the next episode.
+fresh_share()
+db.conn().execute("DELETE FROM jobs WHERE title='Card Show'")
+db.conn().execute("DELETE FROM discs")
+db.conn().commit()
+_cards_said["names"] = ["Card Episode %d" % n for n in (1, 2, 3, 4, 5)] + [None]
+j7 = new_job("CARD_SHOW_S01_D01")
+s7 = rip._settings()
+j7 = rip._identify(j7, s7)
+rip._rip_season(j7, s7, threading.Event())
+eps7 = j7["_plan"]["episodes"]
+eps7[-1]["seconds"] = float(eps7[3]["seconds"]) - 30
+_copies.clear()
+_copies[eps7[-1]["path"]] = eps7[3]["path"]
+rip._read_title_cards(j7, s7, threading.Event())
+p7 = j7["_plan"]
+_copies.clear()
+check("an uncarded copy of a carded episode is unticked",
+      [e.get("include", True) for e in p7["episodes"]], [True] * 5 + [False])
+check("and the disc files as the cards say", (p7.get("hold"),
+      [e["episode"] for e in p7["episodes"] if e.get("include", True)]),
+      (None, [1, 2, 3, 4, 5]))
+contains("saying which episode it copies", p7["warnings"][1],
+         "is a shorter copy of title %d (S01E04)" % eps7[3]["title_index"])
+
 # A two-episode-long title whose card is the first episode's: the disc's first two
 # episodes again, back to back, not a double-length episode at the end of the disc.
 fresh_share()
@@ -614,7 +643,7 @@ check("without the tools nothing changes",
       ([1, 2, 3, 4, 5, 6], False))
 
 (rip.CARDS.available, rip.CARDS.read_disc, rip.tv.episodes, rip.tv.search_series,
- rip.tv.dvd_order) = _cards_real
+ rip.tv.dvd_order, rip.CARDS.copy_of) = _cards_real
 db.set("read_title_cards", False)
 db.set("tv_metadata", False)
 db.set("on_season_disc", "auto")

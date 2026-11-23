@@ -3928,6 +3928,27 @@ def _read_title_cards(job, s, cancel_ev):
                 "long: it's that episode and the next one again, back to back, so it's "
                 "left out. Title %d is S%02dE%02d." % (ti, n[0], n[1], singles[0],
                                                      n[0], n[1])))
+    # A title with no card that shows the same pictures as a longer title with one is
+    # that episode again, cut down -- cut at the front, which is why it has no card.
+    for r in rows:
+        ti = int(r["title_index"])
+        if ti in pins or ti in dropped or int(r.get("span") or 1) != 1:
+            continue
+        secs = float(r.get("seconds") or 0)
+        for o in rows:
+            oi = int(o["title_index"])
+            if (oi not in pins or oi in dropped or int(o.get("span") or 1) != 1
+                    or not secs < float(o.get("seconds") or 0)
+                    <= tv.REPEAT_MAX_RATIO * secs):
+                continue
+            if CARDS.copy_of(r["path"], secs, o["path"], float(o["seconds"])):
+                dropped.append(ti)
+                n = pins[oi]
+                plan.setdefault("warnings", []).insert(0, (
+                    "Title %d is a shorter copy of title %d (S%02dE%02d): the same "
+                    "pictures with %d seconds cut, so it's left out." % (
+                        ti, oi, n[0], n[1], round(float(o["seconds"]) - secs))))
+                break
     if dropped:
         plan["warnings"] = [w for w in plan.get("warnings") or []
                             if not any(w.startswith("Title %d runs " % ti)
