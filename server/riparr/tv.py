@@ -1249,9 +1249,14 @@ def _tmdb_get(path, key):
 
 
 def _tmdb_show_id(series_id, key):
-    """The TMDB id of a TVmaze show, through the ids TVmaze records for it. None if
-    neither finds a show: guessing by name is how a disc gets another show's numbers."""
-    ext = (_get("%s/shows/%d" % (API, int(series_id))) or {}).get("externals") or {}
+    """The TMDB id of a TVmaze show, through the ids TVmaze records for it, else the one
+    TMDB show with the same name that premiered the same day. None if neither finds a
+    show: guessing by name alone is how a disc gets another show's numbers.
+
+    The ids can disagree: one 1950s show had a different TheTVDB id on each site and no
+    IMDb id on TVmaze, so it was never found though TMDB has it under its own name."""
+    show = _get("%s/shows/%d" % (API, int(series_id))) or {}
+    ext = show.get("externals") or {}
     for source, value in (("tvdb_id", ext.get("thetvdb")), ("imdb_id", ext.get("imdb"))):
         if not value:
             continue
@@ -1260,7 +1265,15 @@ def _tmdb_show_id(series_id, key):
         rows = (found or {}).get("tv_results") or []
         if rows:
             return int(rows[0]["id"])
-    return None
+    name, premiered = show.get("name"), show.get("premiered")
+    if not (name and premiered):
+        return None
+    found = _tmdb_get("/search/tv?query=%s&first_air_date_year=%s" % (
+        urllib.parse.quote(name), premiered[:4]), key)
+    same = [r for r in (found or {}).get("results") or []
+            if r.get("first_air_date") == premiered
+            and _name_key(r.get("name")) == _name_key(name)]
+    return int(same[0]["id"]) if len(same) == 1 else None
 
 
 def tmdb_episodes(series_id, key):

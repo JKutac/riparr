@@ -1043,6 +1043,22 @@ def _boom(path, key):
 rip.tv._tmdb_get = _boom
 rip.tv._tmdb_cache.clear()
 check("a refused key is an empty answer, not a crash", rip.tv.tmdb_episodes(101, "bad"), [])
+
+print("TMDB is found by name and premiere day when the guides' ids disagree")
+rip.tv._get = lambda url, timeout=12: {"name": "The Variety Hour", "premiered": "1957-11-06",
+                                       "externals": {"thetvdb": 1, "imdb": None}}
+_search = {"results": [{"id": 77, "name": "The Variety Hour", "first_air_date": "1957-11-06"},
+                       {"id": 78, "name": "The Variety Hour", "first_air_date": "1999-01-01"},
+                       {"id": 79, "name": "Variety Hour Tonight",
+                        "first_air_date": "1957-11-06"}]}
+rip.tv._tmdb_get = lambda path, key: (_search if path.startswith("/search/tv") else {})
+check("same name, same premiere", rip.tv._tmdb_show_id(102, "k"), 77)
+_search["results"].append({"id": 80, "name": "The Variety Hour",
+                           "first_air_date": "1957-11-06"})
+check("but not when two shows share both", rip.tv._tmdb_show_id(102, "k"), None)
+_search["results"][:] = [{"id": 79, "name": "Variety Hour Tonight",
+                          "first_air_date": "1957-11-06"}]
+check("nor by premiere day alone", rip.tv._tmdb_show_id(102, "k"), None)
 (rip.tv.search_series, rip.tv.episodes, rip.tv.dvd_order, rip.tv._get, rip.tv._tmdb_get) = _saved
 db.set("tv_metadata", False)
 db.set("tmdb_api_key", "")
