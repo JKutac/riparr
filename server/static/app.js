@@ -1197,20 +1197,20 @@ function seasonPrompt(j) {
 
       <div class="ep-controls">
         <label class="f"><span>Series</span>
-          ${opts.length ? `
-            <select id="ep-series">
-              ${opts.map(o => `<option value="${o.id}" data-name="${esc(o.name || "")}"
-                ${o.id === plan.series_id ? "selected" : ""}>${esc(o.name)}${
-                  o.year ? ` (${esc(o.year)})` : ""}${
-                  o.network ? ` — ${esc(o.network)}` : ""}</option>`).join("")}
-              <option value="">Not listed — use the name below</option>
-            </select>` : ""}
+          <select id="ep-series" ${opts.length ? "" : "hidden"}>
+            ${opts.map(o => `<option value="${o.id}" data-name="${esc(o.name || "")}"
+              ${o.id === plan.series_id ? "selected" : ""}>${esc(o.name)}${
+                o.year ? ` (${esc(o.year)})` : ""}${
+                o.network ? ` — ${esc(o.network)}` : ""}</option>`).join("")}
+            <option value="">Not listed — use the name below</option>
+          </select>
           <input id="ep-name" value="${esc(plan.series || "")}"
                  placeholder="e.g. Twin Peaks">
           <span class="help">${opts.length
             ? "Picking a different series re-fetches the episode names. The box below "
-              + "is the folder name."
-            : "This is the folder name."}</span></label>
+              + "is the folder name; type another show's name in it to look it up."
+            : "Type the show's name, then pick it from the list that appears, to name "
+              + "the episodes. This box is the folder name."}</span></label>
         <label class="f"><span>Season</span>
           <input id="ep-season" type="number" min="0" max="99" style="width:80px"
                  value="${plan.season === null || plan.season === undefined
@@ -4483,12 +4483,46 @@ function wireContent(section, sub) {
       const name = $("#ep-name");
       // The folder box follows the pick unless somebody typed their own name in it.
       if (name && opt && opt.dataset.name
-          && (!was || name.value === (was.dataset.name || name.defaultValue))) {
+          && (opt.dataset.found || !was
+              || name.value === (was.dataset.name || name.defaultValue))) {
         name.value = opt.dataset.name;
       }
       was = opt;
       refreshGuide();
     };
+    /* A disc that named no show, or the wrong one: typing a name looks it up, and the
+       list offers what TVmaze found. Picking one renames the episodes as above. Before
+       this, the box only set the folder name, and the episodes stayed unnamed. */
+    const nameBox = $("#ep-name");
+    let lookAsk = 0, lookTimer = null;
+    if (nameBox) nameBox.addEventListener("input", () => {
+      clearTimeout(lookTimer);
+      lookTimer = setTimeout(async () => {
+        const q = nameBox.value.trim();
+        const current = series.selectedOptions[0];
+        if (q.length < 3 || (current && current.dataset.name === q)) return;
+        const ask = ++lookAsk;
+        let r;
+        try { r = await api.get(`/api/tv/search?q=${encodeURIComponent(q)}`); }
+        catch (e) { return; }
+        if (ask !== lookAsk || !document.body.contains(series)) return;
+        const found = (r.results || []).filter(o => !series.querySelector(
+          `option[value="${o.id}"]`));
+        if (!found.length) return;
+        const notListed = series.querySelector('option[value=""]');
+        found.forEach(o => {
+          const el = document.createElement("option");
+          el.value = o.id;
+          el.dataset.name = o.name || "";
+          el.dataset.found = "1";
+          el.textContent = `${o.name}${o.year ? ` (${o.year})` : ""}${
+            o.network ? ` — ${o.network}` : ""}`;
+          series.insertBefore(el, notListed);
+        });
+        series.hidden = false;
+        toast(`Found ${found.length === 1 ? "a show" : found.length + " shows"} — pick it in the Series list.`);
+      }, 600);
+    });
   }
   ["ep-season", "ep-first"].forEach(id => {
     const el = $("#" + id);

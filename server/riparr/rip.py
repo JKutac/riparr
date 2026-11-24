@@ -595,6 +595,9 @@ def _apply_season_answer(job, plan, season, first_episode, series_id, include,
         # the old ones, which would be the previous show's titles on this show's files.
         chosen = next((c for c in plan.get("series_options") or []
                        if c["id"] == int(series_id)), None)
+        if chosen is None:
+            # Picked from a name typed on the page, so not one the disc offered.
+            chosen = tv.show(int(series_id))
         plan["series_id"] = int(series_id)
         if chosen:
             plan["series"] = chosen.get("name") or plan.get("series")
