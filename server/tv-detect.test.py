@@ -478,6 +478,22 @@ CIRCLE = [
                                   (16, 125), (20, 144), (21, 141), (22, 152), (24, 137)],
                                  start=3)]
 check("film + extras play-all: not a season", tv.analyse(CIRCLE, FLOOR), None)
+# Another film Blu-ray of the same shape, read as a documentary's season before the
+# check above: a play-all of six featurettes, three of them also as playlists, the
+# film (109 min) as its own playlist, and the featurettes' clips as loose .m2ts titles.
+EXTRAS_PLAY_ALL = [
+    {"index": 0, "seconds": 3418, "source": "00400.mpls", "segments": "17,18,20,21,22,23",
+     "chapters": 9},
+    {"index": 1, "seconds": 909, "source": "00404.mpls", "segments": "21", "chapters": 2},
+    {"index": 2, "seconds": 796, "source": "00401.mpls", "segments": "17", "chapters": 2},
+    {"index": 3, "seconds": 629, "source": "00406.mpls", "segments": "23", "chapters": 2},
+    {"index": 4, "seconds": 6526, "source": "00001.mpls", "segments": "0", "chapters": 16},
+] + [{"index": i, "seconds": s_, "source": "%05d.m2ts" % n, "segments": str(n), "chapters": 0}
+     for i, (n, s_) in enumerate([(8, 144), (11, 149), (18, 395), (14, 143), (22, 318),
+                                  (20, 369), (16, 147)], start=5)]
+for t in EXTRAS_PLAY_ALL:
+    t["bytes"] = int(t["seconds"] * 3.9e6)
+check("film + six-featurette play-all: not a season", tv.analyse(EXTRAS_PLAY_ALL, FLOOR), None)
 TWO_PART = [{"index": i, "seconds": s_, "bytes": int(s_ * 5.2e6), "source": "0080%d.mpls" % i,
              "segments": "10%d1,10%d2" % (i, i), "chapters": 12, "audio": 3}
             for i, s_ in enumerate((5520, 5730))]
