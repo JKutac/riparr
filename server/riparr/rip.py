@@ -1068,6 +1068,7 @@ def scan_refusal(messages=None):
 
 
 VIDEO_FOLDERS = {"VIDEO_TS": "DVD", "BDMV": "Blu-ray", "HVDVD_TS": "HD DVD"}
+FOLDER_LIST_TIMEOUT = 120          # seconds; see video_folders
 
 
 def video_folders(device):
@@ -1076,16 +1077,28 @@ def video_folders(device):
     Read with bsdtar straight off the block device, as music.data_audio_files does --
     no mount, no root. The file system on a retail DVD is not encrypted, only the video
     in it, so this answers even when MakeMKV cannot.
+
+    A listing cut short still counts for what it had already shown. A dual-layer DVD
+    whose second layer is damaged lists VIDEO_TS in its first seconds, then spends
+    minutes retrying bad sectors; throwing that away at the timeout once sent such a
+    film down the data-disc path, a byte-for-byte copy that retried every bad spot for
+    hours.
     """
     binary = shutil.which("bsdtar")
     if not binary or P.MOCK:
         return []
     try:
         p = subprocess.run([binary, "-tf", device or "/dev/sr0"], capture_output=True,
-                           text=True, timeout=120, errors="replace")
+                           text=True, timeout=FOLDER_LIST_TIMEOUT, errors="replace")
+        listing = p.stdout
+    except subprocess.TimeoutExpired as e:
+        listing = e.stdout
+        log.info("Listing the disc's folders timed out; using what it had read.")
     except Exception:
         return []
-    return no_titles_folders(p.stdout)
+    if isinstance(listing, bytes):
+        listing = listing.decode("utf-8", "replace")
+    return no_titles_folders(listing)
 
 
 def no_titles_folders(listing):
@@ -2674,7 +2687,9 @@ def _rip_data(job, s, cancel_ev):
 
     Sectors that will not read are retried, then filled with zeros and counted -- an
     old game disc with a scratch near the end is still worth keeping, and the count is
-    reported so nobody mistakes a damaged image for a perfect one.
+    reported so nobody mistakes a damaged image for a perfect one. But only up to
+    DATA_RETRY_BUDGET of time spent on failed reads: a drive takes seconds over each
+    bad sector, and a disc with a damaged layer has thousands of them.
     """
     kind = "data"
     direct = use_direct(s, kind)
@@ -2689,6 +2704,7 @@ def _rip_data(job, s, cancel_ev):
                   bytes_ripped=0, stage_pct=0)
     db.stage_start(job["id"], "save")
     started, bad = time.time(), [0]
+    budget = {"spent": 0.0, "limit": DATA_RETRY_BUDGET}
 
     def report(done):
         frac = done / float(size) if size else 0
@@ -2716,7 +2732,7 @@ def _rip_data(job, s, cancel_ev):
                 want = min(chunk, size - pos)
                 buf = _read_at(src, pos, want)
                 if buf is None or len(buf) < want:
-                    buf = _read_sectors(src, pos, want, bad)
+                    buf = _read_sectors(src, pos, want, bad, budget)
                 dst.write(buf)
                 pos += len(buf)
                 if time.time() - last > 1:
@@ -2748,12 +2764,23 @@ def _read_at(src, pos, n):
         return None
 
 
-def _read_sectors(src, pos, n, bad):
-    """Read a span one sector at a time, twice each, zero-filling what will not read."""
+# How long a disc image may spend on reads that fail before Riparr gives the disc
+# back. Each bad sector costs the drive about five seconds per try, so this is roughly
+# a hundred bad sectors: a scratch on an old game disc fits, a damaged layer does not.
+DATA_RETRY_BUDGET = 20 * 60
+
+
+def _read_sectors(src, pos, n, bad, budget=None):
+    """Read a span one sector at a time, twice each, zero-filling what will not read.
+
+    `budget`, when given, is {"spent": seconds, "limit": seconds}: the time failed
+    sectors have cost so far. Past the limit this raises RipFailed rather than go on.
+    """
     out = bytearray()
     for off in range(pos, pos + n, SECTOR):
         want = min(SECTOR, pos + n - off)
         got = None
+        t0 = time.monotonic()
         for _ in range(2):
             got = _read_at(src, off, want)
             if got and len(got) == want:
@@ -2761,6 +2788,14 @@ def _read_sectors(src, pos, n, bad):
         if not got or len(got) != want:
             bad[0] += 1
             got = b"\0" * want
+            if budget is not None:
+                budget["spent"] += time.monotonic() - t0
+                if budget["spent"] > budget["limit"]:
+                    raise RipFailed(
+                        "This disc has too many spots that won't read (%d so far), so "
+                        "Riparr stopped copying it rather than spend hours retrying. "
+                        "Clean the disc and try again; if it stops again, the disc is "
+                        "damaged." % bad[0])
         out += got
     return bytes(out)
 

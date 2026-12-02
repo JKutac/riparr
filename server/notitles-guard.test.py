@@ -67,6 +67,35 @@ check("a disc of files", rip.no_titles_folders("setup.exe\nDATA/\nREADME.TXT\n")
 check("an empty VIDEO_TS is a disc of files",
       rip.no_titles_folders("VIDEO_TS/\nAUDIO_TS/\nphotos/a.jpg\n"), [])
 
+print("A listing that times out still counts for what it showed")
+# A damaged second layer: the folders list at once, then the drive retries for
+# minutes. A stand-in bsdtar prints the first lines and hangs.
+_bin = os.path.join(_tmp, "bin")
+os.makedirs(_bin)
+
+
+def fake_bsdtar(name, body):
+    path = os.path.join(_bin, name)
+    with open(path, "w") as f:
+        f.write("#!/bin/sh\n" + body)
+    os.chmod(path, 0o755)
+    return path
+
+
+_which, _mock, _timeout = rip.shutil.which, rip.P.MOCK, rip.FOLDER_LIST_TIMEOUT
+rip.P.MOCK = False
+rip.FOLDER_LIST_TIMEOUT = 1
+hang = fake_bsdtar("hang", "printf 'VIDEO_TS/\\nVIDEO_TS/VIDEO_TS.IFO\\n'\nexec sleep 30\n")
+rip.shutil.which = lambda name: hang
+check("VIDEO_TS seen before the timeout", rip.video_folders("/dev/sr0"), ["VIDEO_TS"])
+silent = fake_bsdtar("silent", "exec sleep 30\n")
+rip.shutil.which = lambda name: silent
+check("nothing listed before the timeout", rip.video_folders("/dev/sr0"), [])
+done = fake_bsdtar("done", "printf 'BDMV/\\nBDMV/index.bdmv\\n'\n")
+rip.shutil.which = lambda name: done
+check("a listing that finishes", rip.video_folders("/dev/sr0"), ["BDMV"])
+rip.shutil.which, rip.P.MOCK, rip.FOLDER_LIST_TIMEOUT = _which, _mock, _timeout
+
 print("Each scan starts with no messages")
 rip._last_scan["messages"] = ["5021: This application version is too old."]
 _P_MOCK = rip.P.MOCK

@@ -269,6 +269,38 @@ check("the rest read", (got[:2 * rip.SECTOR], got[3 * rip.SECTOR:]),
 check("and the bad one is zeros", got[2 * rip.SECTOR:3 * rip.SECTOR],
       b"\0" * rip.SECTOR)
 
+print("a disc that fails read after read is given up on, not retried for hours")
+
+
+class Rotten:
+    """A disc none of whose sectors read, each failure costing the drive time."""
+    def seek(self, pos):
+        pass
+
+    def read(self, n):
+        clock[0] += 5.0
+        raise OSError(5, "Input/output error")
+
+
+clock = [0.0]
+real_monotonic = rip.time.monotonic
+rip.time.monotonic = lambda: clock[0]
+bad = [0]
+budget = {"spent": 0.0, "limit": 60}
+try:
+    rip._read_sectors(Rotten(), 0, 64 * rip.SECTOR, bad, budget)
+    stopped = None
+except rip.RipFailed as e:
+    stopped = str(e)
+rip.time.monotonic = real_monotonic
+check("stopped once a minute went on failed reads", stopped is not None, True)
+check("on the seventh sector, at ten seconds each", bad[0], 7)
+check("and says so", "too many spots that won't read" in (stopped or ""), True)
+bad = [0]
+budget = {"spent": 0.0, "limit": 60}
+rip._read_sectors(Flaky(disc), 0, len(disc), bad, budget)
+check("one bad sector stays within the budget", bad[0], 1)
+
 print("a hot box pauses between episodes until it has cooled")
 os.environ["RIPARR_MOCK_CONTENT"] = "tv"
 os.environ["RIPARR_MOCK_DISC"] = "bluray"
