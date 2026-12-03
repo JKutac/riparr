@@ -60,13 +60,27 @@ check("no runtime from TMDB is not a disagreement",
 check("a film with no release date is never asserted",
       films.decide("Example Film", HOUR, [film("Example Film", None)]), None)
 
-got = films.decide("Example Film", 98 * 60, [film("Example Film", 1965, 22),
-                                             film("Example Film", 1997, 98)])
-check("two films of that name: ask", "ask" in got, True)
-check("suggesting the one whose runtime fits", got.get("suggest"), "Example Film (1997)")
-check("offering both", got.get("choices"),
-      ["Example Film (1965)", "Example Film (1997)"])
+check("two films of that name, only one the disc's length: that one",
+      films.decide("Example Film", 98 * 60, [film("Example Film", 1965, 22),
+                                             film("Example Film", 1997, 98)]),
+      {"sure": "Example Film (1997)"})
+check("a short, a feature and a TV film: the feature",
+      films.decide("Example Film", 117 * 60, [film("Example Film", 1996, 119),
+                                              film("Example Film", 1981, 7),
+                                              film("Example Film", 2022, 40)]),
+      {"sure": "Example Film (1996)"})
+got = films.decide("Example Film", 98 * 60, [film("Example Film", 1965, 95),
+                                             film("Example Film", 1997, 98),
+                                             film("Example Film", 2010, 20)])
+check("two of that name both the disc's length: ask", "ask" in got, True)
+check("suggesting the closer one", got.get("suggest"), "Example Film (1997)")
+check("offering all three", got.get("choices"),
+      ["Example Film (1965)", "Example Film (1997)", "Example Film (2010)"])
 check("and saying how long the disc runs", "98 min" in got.get("ask", ""), True)
+got = films.decide("Example Film", 98 * 60, [film("Example Film", 1965, 22),
+                                             film("Example Film", 1997)])
+check("one with no runtime can't be ruled out: ask", "ask" in got, True)
+check("suggesting the one with no runtime", got.get("suggest"), "Example Film (1997)")
 
 got = films.decide("Example Film", 98 * 60, [film("Example Film", 1965, 22)])
 check("the only film of that name runs far shorter: ask", "ask" in got, True)
@@ -162,7 +176,7 @@ for mode in ("burst", "direct"):
 
     print("Two films of that name: ripped, then held for a choice (%s)" % mode)
     fresh_share()
-    tmdb([film("Example Film", 1965), film("Example Film", 1997)])
+    tmdb([film("Example Film", 1965), film("Example Film", 1997)])  # no runtimes
     n = len(ejects)
     held = run(new_job("EXAMPLE_FILM"))
     check("waiting", held["state"], "needs_input")

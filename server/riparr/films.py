@@ -5,11 +5,16 @@ named "Mouse Hunt.mkv" and Jellyfin had to guess which Mouse Hunt -- it picked t
 one for a disc of the 1997 film. With a TMDB key Riparr looks the name up, and the rule
 is the one the rest of the box keeps: assert only what is certain, and ask otherwise.
 
-* **Sure:** exactly one film has this name, and its runtime fits the disc (or TMDB
-  gives none). The year is used, with TMDB's spelling of the title.
-* **Ask:** two films share the name, the only one with the name runs a different length
-  from the disc, or the search found films with other names only ("Cousin Vinny" finds
-  "My Cousin Vinny"). The film is ripped and then held, with the candidates offered.
+* **Sure:** exactly one film of this name fits the disc's runtime. The year is used,
+  with TMDB's spelling of the title. Several films may share the name -- TMDB lists
+  shorts beside features, so a 7-minute and a 40-minute film called the same as a
+  two-hour one are common -- and when only one of them is the disc's length, that one
+  is the film -- provided its runtime is known. A film TMDB gives no runtime for can
+  be neither ruled out nor picked this way.
+* **Ask:** more than one film of the name fits, the only one with the name runs a
+  different length from the disc, or the search found films with other names only
+  ("Cousin Vinny" finds "My Cousin Vinny"). The film is ripped and then held, with the
+  candidates offered.
 * **Nothing:** no key, no answer, no results. The film is named from the disc, as before.
 
 `decide` is pure, so the rules are tested without a network; `lookup` is the only part
@@ -87,6 +92,10 @@ def decide(name, disc_seconds, candidates):
             "suggest": label(only), "choices": [label(only)]}
     if len(same) > 1:
         fits = [c for c in same if _runtime_fits(disc_seconds, c.get("runtime"))]
+        # Picked only on a runtime that was actually compared: a film TMDB gives no
+        # runtime for is never ruled out, and never proved either.
+        if len(fits) == 1 and disc_seconds and fits[0].get("runtime"):
+            return {"sure": label(fits[0])}
         best = min(fits or same, key=lambda c: abs((c.get("runtime") or 0) * 60
                                                    - (disc_seconds or 0)))
         shown = same[:MAX_CHOICES]
