@@ -39,6 +39,7 @@ import time
 
 from . import db, tv, led as LED, notify, platform as P, shares as SH, system as SY
 from . import backup as BK, music as MU, wikidata as WD, cards as CARDS
+from . import films as FL
 
 log = SY.component("Rip")
 
@@ -464,6 +465,9 @@ def answer(job_id, title_index=None, name=None, skip=False, season=None,
 
     if as_film:
         return _answer_as_film(job, title_index, name)
+    if ((job.get("kind") or "movie") == "movie" and job.get("local_path")
+            and job.get("film_lookup")):
+        return _answer_held_film(job, name)
 
     fields = {"state": "queued", "question": None, "phase": "Waiting to start",
               "confirmed": 1}
@@ -2592,6 +2596,23 @@ def _identify(job, s):
                     body=question)
         return None
 
+    # The year, from TMDB, when the name came off the disc. Only a name nobody has
+    # confirmed: a typed answer, or one with a year already, is what the person meant.
+    # A name TMDB can't settle rips anyway and is held afterwards (`_hold_film`).
+    film_lookup = None
+    if (not job.get("confirmed") and _split_year(name)[1] is None
+            and s.get("tmdb_api_key")):
+        found = FL.lookup(name, chosen.get("seconds"), s.get("tmdb_api_key"))
+        if found and found.get("sure"):
+            log.info("Job %d: TMDB names %r as %r", job["id"], name, found["sure"])
+            name = found["sure"]
+        elif found:
+            film_lookup = {"question": found["ask"], "suggest": found["suggest"],
+                           "choices": found["choices"]}
+            log.info("Job %d: TMDB can't settle %r; holding after the rip: %s",
+                     job["id"], name, found["ask"])
+            name = found["suggest"]
+
     title_name, year = _split_year(name)
     # The UHD hedge is recorded, not acted on: MakeMKV is the only thing that can say
     # for certain whether this drive will decode the disc, and it answers in a minute.
@@ -2603,7 +2624,7 @@ def _identify(job, s):
               if s.get("movie_extras") == "all" else [])
     db.stage_end(job["id"])
     db.update_job(job["id"], title=title_name, chosen_title=chosen["index"], output=MKV,
-                  year=year, extras=extras,
+                  year=year, extras=extras, film_lookup=film_lookup,
                   titles=titles, bytes_total=chosen.get("bytes") or 0,
                   warning=warning, disc_family=disc_family(d),
                   # The whole disc, not the title. `bytes_total` is the film; this is
@@ -3818,8 +3839,15 @@ def _finish(job, s, transport, name, local_path, sent_from_card=False):
     now = int(time.time())
     db.stage_end(job["id"], at=now)
     if job.get("fingerprint"):
+        # A film's year goes back into the remembered name, which is the form a typed
+        # answer takes: without it a re-rip starts from the bare name and asks again.
+        remembered = job.get("title")
+        year = job.get("year") or job.get("_year")
+        if remembered and year and (job.get("kind") or "movie") == "movie" \
+                and not _split_year(remembered)[1]:
+            remembered = "%s (%s)" % (remembered, year)
         db.record_disc(job["fingerprint"], label=job.get("disc_label"),
-                       title=job.get("title"), kind=job.get("kind") or "movie",
+                       title=remembered, kind=job.get("kind") or "movie",
                        ripped_at=now,
                        size_bytes=job.get("disc_bytes") or 0,
                        disc_family=job.get("disc_family"),
@@ -4119,6 +4147,46 @@ def _hold_after_rip(job):
     if not _settle_held(job["id"]):
         notify.send("needs_you", title=plan.get("series") or job.get("title") or "A disc",
                     body=hold["question"])
+
+
+def _hold_film(job, local_path):
+    """Park a ripped film whose name TMDB couldn't settle, and give the disc back.
+
+    Like a held season (`_hold_after_rip`): the film is on the card or in the share's
+    incoming folder, the drive is free for the next disc, and the answer sends it on
+    (`_answer_held_film`). Asking before the rip would leave the disc in the tray,
+    unread, until somebody came back to it.
+    """
+    look = db.film_lookup(job)
+    question = look.get("question") or "Check the film's name, then file it."
+    db.stage_end(job["id"])
+    db.update_job(job["id"], state="needs_input", question=question,
+                  phase="Ripped — waiting to be named", eta_seconds=None,
+                  local_path=local_path)
+    log.info("Job %d ripped and held for its name: %s", job["id"], question)
+    LED.announce("done")
+    P.eject()
+    notify.send("needs_you", title=job.get("title") or "A disc", body=question)
+
+
+def _answer_held_film(job, name):
+    """File a ripped film held by `_hold_film` under the name somebody picked."""
+    name = (name or "").strip() or db.film_lookup(job).get("suggest") or ""
+    if not name:
+        return False, "Give the film a name."
+    local = job.get("local_path")
+    if not local or not os.path.exists(local):
+        return False, ("The rip is no longer on the card, so it can't be filed now. "
+                       "Skip the disc, press Forget on it, and put it back in.")
+    title_name, year = _split_year(name)
+    if job.get("fingerprint"):
+        db.record_disc(job["fingerprint"], kind="movie", title=name)
+    db.update_job(job["id"], state="transferring", phase="Waiting to send to your library",
+                  title=title_name, year=year, question=None, confirmed=1,
+                  film_lookup=None, bytes_sent=0, bytes_verified=0, error=None)
+    log.info("Job %d: filed by request as %s", job["id"], name)
+    _send_wake.set()
+    return True, "Thanks — filing it in your library."
 
 
 def _release_held(job_id, plan):
@@ -5272,6 +5340,9 @@ def _run_job(job):
         backup = job.get("output") == BACKUP
         local_path = (_rip_data if job.get("output") == ISO
                       else _rip_backup if backup else _rip)(job, s, cancel_ev)
+        if job.get("output") == MKV and job.get("film_lookup"):
+            _hold_film(job, local_path)
+            return
 
         # The disc has been read. In cache mode everything left to do happens from the
         # card, so the tray opens *now* rather than twenty minutes from now -- the user

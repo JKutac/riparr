@@ -1361,9 +1361,14 @@ function episodeCode(e) {
 
 function identifyPrompt(j) {
   if ((j.episode_plan || {}).episodes) return seasonPrompt(j);
-  const titles = (j.titles || []).filter(t => t.seconds >= 60);
   const music = j.kind === "music";
   const data = j.kind === "data";
+  /* A film ripped and then held because TMDB couldn't settle its name (rip._hold_film):
+     the title is already chosen and read, so there is nothing to pick but the name,
+     and the films TMDB found are offered as one-click fills for the name box. */
+  const look = (!music && !data && j.film_lookup) || null;
+  const ripped = !!(look && j.local_path);
+  const titles = ripped ? [] : (j.titles || []).filter(t => t.seconds >= 60);
   return `
     <div class="job needs">
       <div class="job-head">
@@ -1383,9 +1388,17 @@ function identifyPrompt(j) {
         <span class="help">Saved as this name with .iso on the end, in the Data
           folder.</span></label>` : `
       <label class="f wide"><span>What is this film?</span>
-        <input id="ni-name" value="${esc(j.title || "")}" placeholder="e.g. The Matrix (1999)">
+        <input id="ni-name" value="${esc(look ? (look.suggest || j.title || "") : (j.title || ""))}"
+               placeholder="e.g. The Matrix (1999)">
         <span class="help">A year in brackets is used as the year. Without one Riparr
-          won't invent it.</span></label>`}
+          won't invent it.</span></label>
+      ${look && (look.choices || []).length ? `
+        <div class="ni-titles">
+          <div class="ni-label">Films TMDB found</div>
+          <div class="btn-row">${look.choices.map(c => `
+            <button class="btn sm" data-film-choice="${esc(c)}">${esc(c)}</button>`).join("")}
+          </div>
+        </div>` : ""}`}
       ${titles.length > 1 ? `
         <div class="ni-titles">
           <div class="ni-label">Which title is the film?</div>
@@ -1399,7 +1412,7 @@ function identifyPrompt(j) {
             </label>`).join("")}
         </div>` : ""}
       <div class="btn-row">
-        <button class="btn primary" data-answer="${j.id}">${data ? "Save it" : "Rip it"}</button>
+        <button class="btn primary" data-answer="${j.id}">${data ? "Save it" : ripped ? "File it" : "Rip it"}</button>
         <button class="btn" data-skip="${j.id}">Skip this disc</button>
       </div>
     </div>`;
@@ -4270,6 +4283,11 @@ function wireContent(section, sub) {
       b.innerHTML = wasLabel;
       b.disabled = false;
     }
+  });
+
+  $$("[data-film-choice]").forEach(b => b.onclick = () => {
+    const box = $("#ni-name");
+    if (box) { box.value = b.dataset.filmChoice; box.focus(); }
   });
 
   $$("[data-answer]").forEach(b => b.onclick = async () => {

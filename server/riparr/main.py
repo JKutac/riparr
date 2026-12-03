@@ -1266,6 +1266,11 @@ def _job_out(j):
         j["episode_plan"] = db.episode_plan(j)
     if j.get("album"):
         j["album"] = db.album_plan(j)
+    if j.get("film_lookup"):
+        try:
+            j["film_lookup"] = json.loads(j["film_lookup"])
+        except (ValueError, TypeError):
+            j["film_lookup"] = None
     # Which stage is running and since when. The queue's counting timer is built from
     # this against the medians: the two slowest stages of a rip -- the disc scan and
     # the decrypt pass -- can report no progress at all, so "this box usually takes

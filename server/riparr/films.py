@@ -1,0 +1,147 @@
+"""Films: the year a disc's film came out, from TMDB, and when to ask instead.
+
+A film's volume label carries its name and never its year, so the file used to be
+named "Mouse Hunt.mkv" and Jellyfin had to guess which Mouse Hunt -- it picked the 1965
+one for a disc of the 1997 film. With a TMDB key Riparr looks the name up, and the rule
+is the one the rest of the box keeps: assert only what is certain, and ask otherwise.
+
+* **Sure:** exactly one film has this name, and its runtime fits the disc (or TMDB
+  gives none). The year is used, with TMDB's spelling of the title.
+* **Ask:** two films share the name, the only one with the name runs a different length
+  from the disc, or the search found films with other names only ("Cousin Vinny" finds
+  "My Cousin Vinny"). The film is ripped and then held, with the candidates offered.
+* **Nothing:** no key, no answer, no results. The film is named from the disc, as before.
+
+`decide` is pure, so the rules are tested without a network; `lookup` is the only part
+that asks TMDB. Never raises: a lookup that fails is the "nothing" case.
+"""
+import logging
+import re
+import urllib.parse
+
+from . import tv
+
+log = logging.getLogger("riparr.films")
+
+# How far a disc's main title may run from TMDB's runtime and still be the same film.
+# TMDB rounds to the minute and counts the credits; a PAL disc runs 4% fast; a
+# director's cut adds minutes. Fifteen minutes or an eighth, whichever is more, takes
+# all of that, while a 1965 short and a 1997 feature stay far apart.
+RUNTIME_SLACK_SECONDS = 15 * 60
+RUNTIME_SLACK_SHARE = 0.125
+
+MAX_CHOICES = 4          # films offered when Riparr has to ask
+MAX_DETAILS = 5          # runtimes looked up, one request each, for same-named films
+
+
+def _key(title):
+    """A title reduced to what tells films apart: letters and digits, "and" for "&", no
+    leading "the". "MouseHunt" and "Mouse Hunt" are the same key; so are "The Birdcage"
+    and "Birdcage"."""
+    t = (title or "").lower().replace("&", " and ")
+    t = re.sub(r"^\s*the\s+", "", t)
+    return re.sub(r"[\W_]+", "", t)
+
+
+def _runtime_fits(disc_seconds, minutes):
+    if not disc_seconds or not minutes:
+        return True                       # nothing to compare is not a disagreement
+    slack = max(RUNTIME_SLACK_SECONDS, RUNTIME_SLACK_SHARE * minutes * 60)
+    return abs(disc_seconds - minutes * 60) <= slack
+
+
+def label(c):
+    """How a candidate is written in a file name and in the name box: "Title (Year)"."""
+    return "%s (%s)" % (c["title"], c["year"]) if c.get("year") else c["title"]
+
+
+def _note(c):
+    parts = [str(c["year"])] if c.get("year") else []
+    if c.get("runtime"):
+        parts.append("%d min" % c["runtime"])
+    return "%s (%s)" % (c["title"], ", ".join(parts)) if parts else c["title"]
+
+
+def decide(name, disc_seconds, candidates):
+    """What to do about a film's name, given TMDB's candidates for it.
+
+    `candidates` are TMDB's search results in its order, each {"title", "year",
+    "runtime" (minutes or None), "original_title"}. Returns None (file it as named),
+    {"sure": "Title (Year)"} or {"ask": question, "suggest": name for the box,
+    "choices": ["Title (Year)", ...]}.
+    """
+    want = _key(name)
+    if not want or not candidates:
+        return None
+    dated = [c for c in candidates if c.get("year")]
+    same = [c for c in dated
+            if want in (_key(c.get("title")), _key(c.get("original_title")))]
+    disc_min = int(round(disc_seconds / 60.0)) if disc_seconds else None
+    if len(same) == 1:
+        only = same[0]
+        if _runtime_fits(disc_seconds, only.get("runtime")):
+            return {"sure": label(only)}
+        return {
+            "ask": ("TMDB's only film called %s is %s, but this disc's film runs %d "
+                    "min. Check the name, then file it." % (name, _note(only), disc_min)),
+            "suggest": label(only), "choices": [label(only)]}
+    if len(same) > 1:
+        fits = [c for c in same if _runtime_fits(disc_seconds, c.get("runtime"))]
+        best = min(fits or same, key=lambda c: abs((c.get("runtime") or 0) * 60
+                                                   - (disc_seconds or 0)))
+        shown = same[:MAX_CHOICES]
+        if best not in shown:
+            shown = [best] + shown[:MAX_CHOICES - 1]
+        runs = " This disc's film runs %d min." % disc_min if disc_min else ""
+        return {
+            "ask": ("%d films are called %s: %s.%s Pick one, then file it."
+                    % (len(same), name, "; ".join(_note(c) for c in shown), runs)),
+            "suggest": label(best), "choices": [label(c) for c in shown]}
+    near = dated[:MAX_CHOICES]
+    if not near:
+        return None
+    return {
+        "ask": ("No film is called exactly %s. The closest are %s. Pick one or type "
+                "the name, then file it." % (name, "; ".join(_note(c) for c in near))),
+        "suggest": name, "choices": [label(c) for c in near]}
+
+
+def _year(date):
+    m = re.match(r"(\d{4})", date or "")
+    return int(m.group(1)) if m else None
+
+
+def search(name, key):
+    """TMDB's films for a name, as `decide` takes them. [] when it can't be asked."""
+    if not key or not name:
+        return []
+    try:
+        got = tv._tmdb_get("/search/movie?" + urllib.parse.urlencode(
+            {"query": name, "include_adult": "false"}), key)
+    except Exception as e:
+        log.info("TMDB film search for %r failed: %s", name, e)
+        return []
+    out = [{"id": r.get("id"), "title": r.get("title") or "",
+            "original_title": r.get("original_title") or "",
+            "year": _year(r.get("release_date")), "runtime": None}
+           for r in got.get("results") or [] if r.get("title")]
+    # Runtimes only for the films that share the name: they are the ones the decision
+    # turns on, and each costs a request.
+    want = _key(name)
+    for c in [c for c in out if want in (_key(c["title"]), _key(c["original_title"]))
+              ][:MAX_DETAILS]:
+        try:
+            c["runtime"] = tv._tmdb_get("/movie/%d" % int(c["id"]), key).get("runtime") \
+                or None
+        except Exception as e:
+            log.info("TMDB runtime for film %s failed: %s", c["id"], e)
+    return out
+
+
+def lookup(name, disc_seconds, key):
+    """`decide` on TMDB's answer for this name. None when there is nothing to say."""
+    try:
+        return decide(name, disc_seconds, search(name, key))
+    except Exception as e:                 # a helper, never a reason to lose a film
+        log.warning("Film lookup for %r failed: %s", name, e)
+        return None

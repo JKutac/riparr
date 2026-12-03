@@ -132,6 +132,10 @@ ADDED_COLUMNS = {
         # JSON list of a film's extras to rip beside it ({index, seconds, bytes, name}),
         # and as they are read, where each landed. Empty unless `movie_extras` is "all".
         ("extras", "TEXT"),
+        # JSON {question, suggest, choices}: a film whose name TMDB couldn't settle --
+        # two films of that name, or none exactly. The film is ripped, then held with
+        # these choices until somebody picks one. See films.decide.
+        ("film_lookup", "TEXT"),
     ],
     "discs": [
         ("title_index", "INTEGER"),    # the remembered title choice (R5: fix once, ever)
@@ -767,7 +771,7 @@ INTERRUPTIBLE = ["identifying", "ripping", "transferring", "verifying"]
 # Columns held as JSON text. Encoding them in one place rather than at each call site
 # is what stopped `episode_plan` from being written as a Python repr the first time a
 # caller forgot -- which SQLite accepts happily and json.loads does not.
-_JSON_COLUMNS = ("titles", "episode_plan", "album", "extras")
+_JSON_COLUMNS = ("titles", "episode_plan", "album", "extras", "film_lookup")
 
 
 def _encode_json(fields):
@@ -790,6 +794,18 @@ def episode_plan(job):
         return {}
     try:
         got = json.loads(raw)
+        return got if isinstance(got, dict) else {}
+    except (ValueError, TypeError):
+        return {}
+
+
+def film_lookup(job):
+    """A held film's TMDB choices as a dict -- see rip._hold_film."""
+    raw = (job or {}).get("film_lookup")
+    if isinstance(raw, dict):
+        return raw
+    try:
+        got = json.loads(raw or "{}")
         return got if isinstance(got, dict) else {}
     except (ValueError, TypeError):
         return {}
