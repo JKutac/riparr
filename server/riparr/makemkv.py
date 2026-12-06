@@ -714,9 +714,7 @@ def beta_key(force=False, allow_fetch=True):
         _remember(result, FAIL_TTL)
         return result
 
-    # GuinpinSoft's own word wins, the site over the forum; the backup service only
-    # when neither of theirs answered.
-    chosen = answered[0]
+    chosen = _choose(answered)
     result["key"] = chosen["key"]
     result["source"] = chosen.get("source", FORUM_KEY_TOPIC)
 
@@ -734,13 +732,49 @@ def beta_key(force=False, allow_fetch=True):
         result["sources_agree"] = all(x["key"] == result["key"] for x in answered)
         if not result["sources_agree"]:
             result["error"] = ("MakeMKV's sources disagree about the current key. "
-                               "GuinpinSoft's own is shown; check makemkv.com before "
-                               "relying on it.")
+                               "The one most of them give is shown; check the MakeMKV "
+                               "forum before relying on it.")
 
     _remember(result, KEY_TTL)
     _record_expiry(result)
     _maybe_renew(result)
     return result
+
+
+def _choose(answered):
+    """Which source's key to use, when they may not agree.
+
+    The key most of them give. GuinpinSoft's two pages are not updated together: in
+    December 2026 the buy page went on showing the previous key for days after the
+    forum announced the new one, and taking the buy page's word because it was asked
+    first flagged the box's current key as stale every six hours -- and, whenever the
+    buy page was the only one to answer, "renewed" it back to the older key. On a tie a
+    key that comes with an expiry date wins, since only a source that is keeping up
+    with the key says when it ends; then the forum, the announcement itself; then the
+    order asked in.
+    """
+    by_key = {}
+    for x in answered:
+        by_key.setdefault(x["key"], []).append(x)
+
+    def rank(key):
+        xs = by_key[key]
+        return (len(xs), any(x.get("expires") for x in xs),
+                any(x.get("source") == FORUM_KEY_TOPIC for x in xs))
+
+    best = max(by_key, key=rank)          # max keeps the first of equals: order asked
+    return next(x for x in answered if x["key"] == best)
+
+
+def _undated_and_mine_current(result, mine):
+    """True when `result` offers a different key with no date while the key this box
+    holds is known to be good past today -- which is a source lagging behind, not a
+    newer key. Acting on it would swap a working key for an older one."""
+    from . import db
+    if not mine or result.get("key") == mine or result.get("expires"):
+        return False
+    held_until = db.get("makemkv_key_expires") or ""
+    return bool(held_until) and held_until >= datetime.date.today().isoformat()
 
 
 def _key_from_buy_page():
@@ -893,6 +927,8 @@ def _record_expiry_inner(result):
     published = result.get("key")
     if not published:
         return
+    if _undated_and_mine_current(result, mine):
+        return                            # a lagging source, not a newer key
     if mine == published:
         db.set("makemkv_key_expires", result.get("expires") or "")
         db.set("makemkv_key_stale", False)
@@ -933,6 +969,8 @@ def _maybe_renew_inner(result):
         return
     if result.get("sources_agree") is False:
         return
+    if _undated_and_mine_current(result, mine):
+        return                            # never trade a dated, current key for an undated one
     if result.get("source") not in (BUY_URL, FORUM_KEY_TOPIC):
         # The backup service alone is a third party's say-so. Good enough to show, not
         # to act on without GuinpinSoft's own page or forum behind it.
