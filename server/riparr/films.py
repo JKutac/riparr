@@ -147,9 +147,34 @@ def search(name, key):
     return out
 
 
+# A year at the end of a label: THE_SUPER_MARIO_BROS_MOVIE_2023. It is usually the
+# film's year, and searched for as part of the name it matched no title at all, so the
+# film was filed as "... Movie 2023" with no year. It can also be part of the title
+# (BLADE_RUNNER_2049), which is why it is only ever a hint: see `decide_year`.
+TRAILING_YEAR = re.compile(r"^(.*\S)\s+((?:19|20)\d{2})$")
+
+
+def decide_year(name, year, disc_seconds, candidates):
+    """`decide` for a name whose label ended in `year`: only the films of that name
+    released that year count. None when none was, so the caller can try the label's
+    words as the whole title instead."""
+    want = _key(name)
+    same = [c for c in candidates if c.get("year") == year
+            and want in (_key(c.get("title")), _key(c.get("original_title")))]
+    if not same:
+        return None
+    return decide(name, disc_seconds, same)
+
+
 def lookup(name, disc_seconds, key):
     """`decide` on TMDB's answer for this name. None when there is nothing to say."""
     try:
+        m = TRAILING_YEAR.match((name or "").strip())
+        if m:
+            got = decide_year(m.group(1), int(m.group(2)), disc_seconds,
+                              search(m.group(1), key))
+            if got:
+                return got
         return decide(name, disc_seconds, search(name, key))
     except Exception as e:                 # a helper, never a reason to lose a film
         log.warning("Film lookup for %r failed: %s", name, e)

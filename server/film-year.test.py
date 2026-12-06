@@ -97,6 +97,40 @@ check("a PAL disc 4% fast still fits",
                              [film("Example Film", 2000, 120)]), True)
 
 
+print("A year at the end of the label")
+_search = films.search
+asked = []
+
+
+def stub_search(table):
+    def search(name, key):
+        asked.append(name)
+        return [dict(c) for c in table.get(name, [])]
+    films.search = search
+
+
+stub_search({"Example Film": [film("Example Film.", 2023, 92), film("Example Film", 1993, 104)]})
+check("the year picks the film, searched without it",
+      films.lookup("Example Film 2023", 92 * 60, "k"), {"sure": "Example Film. (2023)"})
+check("searched for the name alone", asked[-1], "Example Film")
+stub_search({"Example Film": [film("Example Film", 2023, 92), film("Example Film", 2023, 30)]})
+check("two of that name that year, only one the disc's length: that one",
+      films.lookup("Example Film 2023", 92 * 60, "k"), {"sure": "Example Film (2023)"})
+stub_search({"Example Film": [film("Example Film", 2023, 40)]})
+got = films.lookup("Example Film 2023", 92 * 60, "k")
+check("that year's film runs far shorter: ask", "ask" in (got or {}), True)
+asked.clear()
+stub_search({"Example Film": [film("Example Film", 1982, 117)],
+             "Example Film 2049": [film("Example Film 2049", 2017, 164)]})
+check("no film of that name that year: the number is part of the title",
+      films.lookup("Example Film 2049", 164 * 60, "k"), {"sure": "Example Film 2049 (2017)"})
+check("after trying the name alone first", asked, ["Example Film", "Example Film 2049"])
+stub_search({"Example Film": [film("Example Film", 1997, 98)]})
+check("a name with no trailing year is searched as it is",
+      films.lookup("Example Film", 98 * 60, "k"), {"sure": "Example Film (1997)"})
+films.search = _search
+
+
 # ── the pipeline ──
 
 def share_files():
