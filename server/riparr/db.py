@@ -136,6 +136,9 @@ ADDED_COLUMNS = {
         # two films of that name, or none exactly. The film is ripped, then held with
         # these choices until somebody picks one. See films.decide.
         ("film_lookup", "TEXT"),
+        # Where in the library a film this disc looks like already is ("Movies/Name
+        # (1997)"), when it is held before the rip to ask. See rip._library_match.
+        ("library_match", "TEXT"),
     ],
     "discs": [
         ("title_index", "INTEGER"),    # the remembered title choice (R5: fix once, ever)

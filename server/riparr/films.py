@@ -166,6 +166,59 @@ def decide_year(name, year, disc_seconds, candidates):
     return decide(name, disc_seconds, same)
 
 
+# ── the library: is this film already there? ──
+#
+# Riparr knows a disc it ripped by its fingerprint. A film that reached the library some
+# other way -- ripped years ago with other tools, copied off an old drive -- has no
+# fingerprint, and the disc for it gets ripped again. The only thing the two share is
+# the name, so the library's folder names are compared with the film's, the same way
+# `_key` compares TMDB's spellings with the disc's.
+
+_VIDEO_EXT = re.compile(r"\.(mkv|mp4|m4v|avi|iso|ts|m2ts|wmv|mov|mpg|mpeg)$", re.I)
+_TAGS = re.compile(r"\s*[\[{][^\]}]*[\]}]")          # [tmdbid-123], {edition-...}
+_PAREN_YEAR = re.compile(r"^(.*\S)\s*\(((?:19|20)\d{2})\)$")
+
+
+def _entry(name):
+    """(key, year) for a library entry or a film name: "Mouse Hunt (1997)" and the
+    folder "MouseHunt (1997) [tmdbid-123]" both come out as ("mousehunt", 1997); a file
+    left loose in the folder is read without its extension."""
+    n = _TAGS.sub("", _VIDEO_EXT.sub("", (name or "").strip())).strip()
+    m = _PAREN_YEAR.match(n)
+    return (_key(m.group(1)), int(m.group(2))) if m else (_key(n), None)
+
+
+def in_library(names, entries):
+    """The library entry that is this film, or None.
+
+    `names` are what the film might be called -- the name off the disc and TMDB's for
+    it -- and `entries` the names in the library's film folder. The titles must match as
+    `_key` reads them. A year on both sides must agree, so two films of one name stay
+    apart; a year on only one side is no disagreement, since a third of an older library
+    has none. An entry whose year matches is preferred to one with no year.
+    """
+    entries = [e for e in entries or [] if e and not e.startswith(".")]
+    wanted = []
+    for name in names or []:
+        key, year = _entry(name)
+        if not key:
+            continue
+        wanted.append((key, year))
+        m = TRAILING_YEAR.match((name or "").strip())
+        if m and year is None:            # a label's bare year: "EXAMPLE_FILM_2023"
+            wanted.append((_key(m.group(1)), int(m.group(2))))
+    best = None
+    for e in entries:
+        ekey, eyear = _entry(e)
+        for key, year in wanted:
+            if ekey != key or (year and eyear and year != eyear):
+                continue
+            if year and eyear == year:
+                return e
+            best = best or e
+    return best
+
+
 def lookup(name, disc_seconds, key):
     """`decide` on TMDB's answer for this name. None when there is nothing to say."""
     try:

@@ -149,6 +149,26 @@ Riparr cannot see the result. **Try the light** and **Try the tray** on that set
 page fire the signal on demand with any disc in the tray, so you can watch it once and
 decide which you prefer.
 
+### Films already in your library from before Riparr
+
+Riparr recognises a disc it ripped itself. It can't recognise a disc for a film that got
+into your library some other way — ripped years ago with other tools, or copied over
+from an old drive — because it has never seen that disc. So before it rips a film, it
+also looks in your film folder for one of the same name.
+
+- Case, spacing, punctuation and a leading "The" don't count, so `MOUSE_HUNT` finds
+  `MouseHunt (1997)`.
+- When both names carry a year, the years have to agree, so two films with the same
+  name stay apart. A folder without a year matches on the name alone.
+
+If it finds one, the disc waits in the tray and the page asks: **Skip this disc** keeps
+what you have, and **Rip it anyway** rips it again — a Blu-ray to replace a DVD, say.
+Skipping also makes Riparr remember the disc, so the next time it goes in it's handed
+straight back like any other disc you've ripped.
+
+This is for films only: a TV season disc isn't checked against your shows. If Riparr
+can't reach your library to look, it rips the film rather than stall.
+
 ## Feeding it a stack
 
 Load discs back to back — rip, eject, next — as long as there is room on the card for the

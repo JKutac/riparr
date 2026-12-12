@@ -1412,7 +1412,7 @@ function identifyPrompt(j) {
             </label>`).join("")}
         </div>` : ""}
       <div class="btn-row">
-        <button class="btn primary" data-answer="${j.id}">${data ? "Save it" : ripped ? "File it" : "Rip it"}</button>
+        <button class="btn primary" data-answer="${j.id}">${data ? "Save it" : ripped ? "File it" : j.library_match ? "Rip it anyway" : "Rip it"}</button>
         <button class="btn" data-skip="${j.id}">Skip this disc</button>
       </div>
     </div>`;

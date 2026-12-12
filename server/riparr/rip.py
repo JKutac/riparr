@@ -456,6 +456,12 @@ def answer(job_id, title_index=None, name=None, skip=False, season=None,
     if skip:
         db.update_job(job_id, state="cancelled", question=None,
                       finished_at=int(time.time()), error="Skipped")
+        if job.get("library_match") and job.get("fingerprint"):
+            # Skipped because the film is already in the library: remember the disc as
+            # had, so next time it is turned away at once like any disc Riparr ripped.
+            db.record_disc(job["fingerprint"], kind="movie",
+                           title=job["library_match"].split("/")[-1],
+                           label=job.get("disc_label"), ripped_at=int(time.time()))
         if job.get("local_path"):
             # Read already, and its disc long gone -- the tray may hold the next one.
             _cleanup_staging(job)
@@ -470,7 +476,7 @@ def answer(job_id, title_index=None, name=None, skip=False, season=None,
         return _answer_held_film(job, name)
 
     fields = {"state": "queued", "question": None, "phase": "Waiting to start",
-              "confirmed": 1}
+              "confirmed": 1, "library_match": None}
     if name:
         fields["title"] = name
     if title_index is not None:
@@ -2472,6 +2478,25 @@ def _leave_alone(job, kind):
     return None
 
 
+def _library_match(names):
+    """Where a film of one of these names already is in the library ("Movies/Name
+    (1997)"), or None. A share that can't be listed is None: a check, never a reason to
+    stop a rip."""
+    share, folder = db.destination("movie")
+    if not share:
+        return None
+    try:
+        entries = SH.Transport(share).entries(folder)
+    except Exception as e:
+        log.info("Couldn't list the film library to check for this film: %s", e)
+        return None
+    if entries is None:
+        log.info("Couldn't list the film library to check for this film.")
+        return None
+    hit = FL.in_library([n for n in names if n], entries)
+    return ("%s/%s" % (folder, hit) if folder else hit) if hit else None
+
+
 def _identify(job, s):
     db.update_job(job["id"], state="identifying",
                   phase=_reading_phase(job.get("disc_family")),
@@ -2612,6 +2637,28 @@ def _identify(job, s):
             log.info("Job %d: TMDB can't settle %r; holding after the rip: %s",
                      job["id"], name, found["ask"])
             name = found["suggest"]
+
+    # Already in the library under this name, from before Riparr? Asked before the rip,
+    # not after: the answer is usually "skip", and that answer is worth an hour. Not for
+    # a confirmed name (the person has answered this already) nor a disc Riparr ripped
+    # itself -- the fingerprint check refused that one, so it is here because somebody
+    # pressed Re-rip.
+    if not job.get("confirmed") and not remembered.get("ripped_at"):
+        have = _library_match([name, _film_name(disc_name, d.get("label"))])
+        if have:
+            question = ("You already have %s in your library, at %s. Skip this disc to "
+                        "keep it, or rip it again — a Blu-ray to replace a DVD, say."
+                        % (have.split("/")[-1], have))
+            db.stage_end(job["id"])
+            db.update_job(job["id"], state="needs_input", question=question,
+                          phase="Waiting for you", titles=titles, title=name,
+                          chosen_title=chosen["index"], film_lookup=film_lookup,
+                          library_match=have,
+                          disc_label=d.get("label") or job.get("disc_label"))
+            log.info("Job %d: %r looks like %s, already in the library; asking.",
+                     job["id"], name, have)
+            notify.send("needs_you", title=name, body=question)
+            return None
 
     title_name, year = _split_year(name)
     # The UHD hedge is recorded, not acted on: MakeMKV is the only thing that can say

@@ -513,6 +513,24 @@ class Transport:
                 out[full[len(remote) + 1:]] = size
         return out
 
+    def entries(self, name=""):
+        """The names in the folder `name`, folders and files alike, or None if it can't
+        be listed. One `ls`, so a library of a few hundred films costs one handshake."""
+        remote = self._remote(name).strip("/") if name else self.root.strip("/")
+        if P.MOCK:
+            p = _mock_path(self.host, self.share, remote)
+            return sorted(os.listdir(p)) if os.path.isdir(p) else None
+        rc, text, _ = self._run('ls "%s"' % ("%s/*" % remote if remote else "*"),
+                                timeout=60)
+        if rc != 0:
+            return None
+        out = []
+        for line in text.splitlines():
+            m = self._LS_ROW.match(line)
+            if m and m.group(1).rstrip() not in (".", ".."):
+                out.append(m.group(1).rstrip())
+        return out
+
     def put(self, local_path, name, progress=None, cancel=None, poll=4.0):
         """Upload a whole file, reporting progress by watching it grow.
 
